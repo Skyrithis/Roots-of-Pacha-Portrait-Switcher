@@ -1,4 +1,4 @@
-// Portrait Switcher 1.0.0
+// Portrait Switcher 1.0.1
 // Switches NPC dialogue portraits between style folders with a hotkey. No game files are changed.
 //
 // Folders (inside the game folder):
@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace PortraitSwitcher
 {
-    [BepInPlugin("com.skyrithis.portraitswitcher", "Portrait Switcher", "1.0.0")]
+    [BepInPlugin("com.skyrithis.portraitswitcher", "Portrait Switcher", "1.0.1")]
     public class Plugin : BaseUnityPlugin
     {
         internal const string OriginalStyle = "Original";
@@ -66,7 +66,7 @@ namespace PortraitSwitcher
 
             Rescan();
             new Harmony("com.skyrithis.portraitswitcher").PatchAll();
-            Log.LogInfo($"Portrait Switcher 1.0.0 loaded. Styles: {string.Join(", ", StyleNames.ToArray())}. Active: {ActiveStyle.Value}");
+            Log.LogInfo($"Portrait Switcher 1.0.1 loaded. Styles: {string.Join(", ", StyleNames.ToArray())}. Active: {ActiveStyle.Value}");
         }
 
         private void Update()
@@ -124,6 +124,7 @@ namespace PortraitSwitcher
         internal static readonly HashSet<string> SeenSheets = new HashSet<string>();
         private static readonly Dictionary<string, Texture2D> SheetCache = new Dictionary<string, Texture2D>();
         private static readonly HashSet<string> WarnedSheets = new HashSet<string>();
+        private static readonly HashSet<string> EmptyRegions = new HashSet<string>();
 
         // A sprite sheet with the same size and layout as the original atlas:
         // we cut out the same area where the original portrait is located
@@ -132,6 +133,7 @@ namespace PortraitSwitcher
             long ticks = File.GetLastWriteTimeUtc(path).Ticks;
             string key = path + "|" + ticks + "|" + orig.name;
             if (Cache.TryGetValue(key, out Sprite cached) && cached != null) return cached;
+            if (EmptyRegions.Contains(key)) return null;
 
             string sheetKey = path + "|" + ticks;
             if (!SheetCache.TryGetValue(sheetKey, out Texture2D sheet) || sheet == null)
@@ -156,11 +158,37 @@ namespace PortraitSwitcher
             }
 
             Rect rect = orig.textureRect;
+
+            // This area of the sheet is fully transparent (the style has no such portrait):
+            // show the original portrait instead of an invisible one
+            if (IsRegionEmpty(sheet, rect))
+            {
+                EmptyRegions.Add(key);
+                Log.LogInfo($"Sheet {sheet.name}: no portrait at the place of {orig.name}, showing the original.");
+                return null;
+            }
+
             var pivot = new Vector2(orig.pivot.x / rect.width, orig.pivot.y / rect.height);
             Sprite sp = Sprite.Create(sheet, rect, pivot, orig.pixelsPerUnit, 0, SpriteMeshType.FullRect);
             sp.name = orig.name;
             Cache[key] = sp;
             return sp;
+        }
+
+        private static bool IsRegionEmpty(Texture2D tex, Rect r)
+        {
+            int x = Mathf.Clamp(Mathf.RoundToInt(r.x), 0, tex.width - 1);
+            int y = Mathf.Clamp(Mathf.RoundToInt(r.y), 0, tex.height - 1);
+            int w = Mathf.Min(Mathf.RoundToInt(r.width), tex.width - x);
+            int h = Mathf.Min(Mathf.RoundToInt(r.height), tex.height - y);
+            if (w <= 0 || h <= 0) return true;
+
+            Color[] pixels = tex.GetPixels(x, y, w, h);
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                if (pixels[i].a > 0.01f) return false;
+            }
+            return true;
         }
 
         // Returns the replacement sprite, or null (then the game shows the original)
